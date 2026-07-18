@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Alpha Tracker · Poste de contrôle</title>
+<!--
+  ALPHA-TRACKER — Poste de contrôle parent
+  @ By Brice Jct · Alpha OS · Groupe Alpha Nex Strasbourg
+
+  Fichier unique, à la racine du dépôt GitHub. Aucun build.
+  Tiroir latéral gauche : 2 boutons d'installation (Android APK / iOS TestFlight).
+  L'URL de l'APK est déduite automatiquement du dépôt GitHub Pages.
+
+  Stack ouverte : Leaflet (BSD) · tuiles OpenStreetMap (ODbL) ·
+  Supabase REST (PostgREST, open-source).
+-->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#08090C">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Alpha Tracker">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --noir-rhin:#08090C; --carbone:rgba(16,19,24,.74); --rouge-alpha:#E0322C;
+    --blanc:#F5F6F8; --gris-relais:#8A93A3; --vert-lock:#2AE58D; --ambre:#E8A33D;
+    --bord-verre:rgba(245,246,248,.10); --r:18px;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { height:100%; background:var(--noir-rhin);
+    font-family:'Space Grotesk',system-ui,sans-serif; color:var(--blanc);
+    overflow:hidden; -webkit-font-smoothing:antialiased; }
+
+  /* ══ CARTE ══ */
+  #map { position:fixed; inset:0; z-index:1; background:var(--noir-rhin); }
+  .map-tiles { filter:invert(1) hue-rotate(180deg) brightness(.88) contrast(.92) grayscale(.35) saturate(.7); }
+  .leaflet-container { background:var(--noir-rhin); }
+  .leaflet-control-attribution { background:rgba(8,9,12,.7)!important; color:var(--gris-relais)!important;
+    font-family:'IBM Plex Mono',monospace; font-size:10px; backdrop-filter:blur(8px); }
+  .leaflet-control-attribution a { color:var(--gris-relais)!important; }
+  .leaflet-control-zoom a { background:var(--carbone)!important; color:var(--blanc)!important;
+    border:1px solid var(--bord-verre)!important; backdrop-filter:blur(12px); }
+
+  /* ══ Marqueur radar ══ */
+  .alpha-marker { position:relative; }
+  .alpha-marker .core { position:absolute; inset:0; margin:auto; width:14px; height:14px; border-radius:50%;
+    background:var(--rouge-alpha); border:2px solid var(--blanc); box-shadow:0 0 18px rgba(224,50,44,.9); z-index:3; }
+  .alpha-marker .ring { position:absolute; inset:0; margin:auto; width:14px; height:14px; border-radius:50%;
+    border:1.5px solid var(--rouge-alpha); opacity:0; animation:radar 2.6s cubic-bezier(.2,.6,.4,1) infinite; }
+  .alpha-marker .ring:nth-child(2){ animation-delay:.85s; }
+  .alpha-marker .ring:nth-child(3){ animation-delay:1.7s; }
+  @keyframes radar { 0%{transform:scale(1);opacity:.9} 100%{transform:scale(5.5);opacity:0} }
+
+  /* ══ Surface verre ══ */
+  .glass { background:var(--carbone); border:1px solid var(--bord-verre); border-radius:var(--r);
+    backdrop-filter:blur(20px) saturate(1.3); -webkit-backdrop-filter:blur(20px) saturate(1.3);
+    box-shadow:0 18px 50px rgba(0,0,0,.55); }
+
+  /* ══ Panneau télémétrie (haut gauche) ══ */
+  #panel { position:fixed; z-index:400; top:max(18px,env(safe-area-inset-top)); left:18px;
+    width:min(330px,calc(100vw - 36px)); padding:18px 20px;
+    animation:enter .7s cubic-bezier(.2,.9,.3,1) both; }
+  @keyframes enter { from{transform:translateY(-18px);opacity:0} to{transform:none;opacity:1} }
+  .p-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:15px; }
+  .brand { display:flex; align-items:center; gap:10px; }
+  .brand-dot { width:10px; height:10px; border-radius:3px; background:var(--rouge-alpha); box-shadow:0 0 12px rgba(224,50,44,.8); }
+  .brand h1 { font-size:15px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
+  .brand h1 em { font-style:normal; color:var(--rouge-alpha); }
+  .state { display:flex; align-items:center; gap:7px; font-family:'IBM Plex Mono',monospace;
+    font-size:10.5px; letter-spacing:.08em; color:var(--gris-relais); text-transform:uppercase; }
+  .state .led { width:7px; height:7px; border-radius:50%; background:var(--gris-relais); transition:.3s; }
+  .state.is-live { color:var(--vert-lock); }
+  .state.is-live .led { background:var(--vert-lock); box-shadow:0 0 10px rgba(42,229,141,.9); animation:blink 1.8s ease-in-out infinite; }
+  .state.is-warn { color:var(--ambre); }
+  .state.is-warn .led { background:var(--ambre); box-shadow:0 0 10px rgba(232,163,61,.8); }
+  @keyframes blink { 50%{opacity:.35} }
+  .coords { font-family:'IBM Plex Mono',monospace; font-size:19px; font-weight:500; line-height:1.5;
+    padding:11px 13px; margin-bottom:13px; border-radius:12px;
+    background:rgba(224,50,44,.07); border:1px solid rgba(224,50,44,.22); }
+  .coords i { font-style:normal; color:var(--rouge-alpha); font-size:11px; margin-right:8px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:9px 14px; }
+  .cell .k { font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--gris-relais); margin-bottom:3px; }
+  .cell .v { font-family:'IBM Plex Mono',monospace; font-size:13.5px; }
+  .dev-row { margin-top:13px; padding-top:11px; border-top:1px solid var(--bord-verre);
+    font-family:'IBM Plex Mono',monospace; font-size:10.5px; color:var(--gris-relais);
+    display:flex; justify-content:space-between; gap:10px; overflow:hidden; white-space:nowrap; }
+  .dev-row .id { overflow:hidden; text-overflow:ellipsis; }
+  .stub { text-align:center; padding:6px 2px 2px; }
+  .stub .dial { width:44px; height:44px; margin:0 auto 13px; border-radius:50%;
+    border:1.5px dashed rgba(224,50,44,.5); animation:spin 6s linear infinite; }
+  @keyframes spin { to{transform:rotate(360deg)} }
+  .stub p { font-size:13px; color:var(--gris-relais); line-height:1.65; }
+  .stub code { font-family:'IBM Plex Mono',monospace; color:var(--blanc); font-size:11.5px; }
+
+  /* ══ POIGNÉE DU TIROIR (bord gauche) ══ */
+  #dock { position:fixed; z-index:500; left:0; top:50%; transform:translateY(-50%);
+    display:flex; align-items:center; gap:9px; padding:14px 13px 14px 10px; cursor:pointer;
+    border-radius:0 14px 14px 0; border:1px solid var(--bord-verre); border-left:none;
+    background:var(--carbone); backdrop-filter:blur(16px);
+    box-shadow:6px 0 24px rgba(0,0,0,.4); transition:transform .3s, background .25s; }
+  #dock:hover { background:rgba(224,50,44,.16); }
+  #dock .ico { width:20px; height:20px; stroke:var(--rouge-alpha); flex:none; }
+  #dock .lbl { writing-mode:vertical-rl; transform:rotate(180deg);
+    font-size:11px; font-weight:600; letter-spacing:.16em; text-transform:uppercase; color:var(--blanc); }
+  body.drawer-open #dock { transform:translateY(-50%) translateX(-110%); }
+
+  /* ══ TIROIR D'INSTALLATION (glisse depuis la gauche) ══ */
+  #scrim { position:fixed; inset:0; z-index:850; background:rgba(4,5,7,.6);
+    backdrop-filter:blur(4px); opacity:0; pointer-events:none; transition:opacity .35s; }
+  body.drawer-open #scrim { opacity:1; pointer-events:auto; }
+
+  #drawer { position:fixed; z-index:900; top:0; left:0; height:100%;
+    width:min(360px,90vw); padding:24px 22px 22px;
+    background:var(--carbone); border-right:1px solid var(--bord-verre);
+    backdrop-filter:blur(24px) saturate(1.3); -webkit-backdrop-filter:blur(24px) saturate(1.3);
+    box-shadow:24px 0 60px rgba(0,0,0,.6);
+    transform:translateX(-100%); transition:transform .4s cubic-bezier(.3,.9,.3,1);
+    overflow-y:auto; }
+  body.drawer-open #drawer { transform:none; }
+
+  .d-head { display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:5px; }
+  .d-title { font-size:19px; font-weight:700; letter-spacing:-.01em; }
+  #drawer-close { width:30px; height:30px; flex:none; display:flex; align-items:center; justify-content:center;
+    background:transparent; border:1px solid var(--bord-verre); border-radius:9px; color:var(--gris-relais);
+    font-size:17px; line-height:1; cursor:pointer; transition:.2s; }
+  #drawer-close:hover { color:var(--blanc); border-color:var(--blanc); }
+  .d-sub { font-size:12.5px; color:var(--gris-relais); line-height:1.6; margin:4px 0 20px; }
+
+  .plat { border:1px solid var(--bord-verre); border-radius:14px; padding:16px 16px; margin-bottom:12px;
+    background:rgba(245,246,248,.026); transition:border-color .25s, background .25s; }
+  .plat.is-target { border-color:rgba(224,50,44,.45); background:rgba(224,50,44,.055); }
+  .plat-head { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+  .plat-ico { width:20px; height:20px; stroke:var(--blanc); flex:none; }
+  .plat-os { font-size:14.5px; font-weight:700; letter-spacing:.02em; }
+  .plat-tag { font-family:'IBM Plex Mono',monospace; font-size:9px; letter-spacing:.08em; text-transform:uppercase;
+    padding:3px 7px; border-radius:5px; margin-left:auto; }
+  .tag-ok { color:var(--vert-lock); background:rgba(42,229,141,.12); border:1px solid rgba(42,229,141,.3); }
+  .tag-warn { color:var(--ambre); background:rgba(232,163,61,.12); border:1px solid rgba(232,163,61,.32); }
+  .plat p { font-size:12px; color:var(--gris-relais); line-height:1.6; margin-bottom:13px; }
+  .plat p b { color:var(--blanc); font-weight:500; }
+
+  .dl { display:flex; align-items:center; justify-content:center; gap:9px; width:100%;
+    padding:12px 16px; border-radius:11px; font-family:'Space Grotesk',sans-serif;
+    font-size:13.5px; font-weight:500; text-decoration:none; cursor:pointer; border:1px solid transparent;
+    transition:background .22s, transform .22s, border-color .22s; }
+  .dl-primary { background:var(--rouge-alpha); color:#fff; }
+  .dl-primary:hover { background:#F04039; }
+  .dl-ghost { background:transparent; color:var(--blanc); border-color:var(--bord-verre); }
+  .dl-ghost:hover { border-color:var(--blanc); }
+  .dl:active { transform:scale(.985); }
+  .dl svg { width:15px; height:15px; flex:none; }
+  .dl.is-off { opacity:.5; }
+
+  .relay { margin-top:18px; padding-top:16px; border-top:1px solid var(--bord-verre); }
+  .relay .k { font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--gris-relais); margin-bottom:8px; }
+  .relay-box { display:flex; gap:8px; }
+  .relay-box input { flex:1; min-width:0; padding:10px 12px; border-radius:10px; background:rgba(8,9,12,.65);
+    border:1px solid var(--bord-verre); color:var(--blanc); font-family:'IBM Plex Mono',monospace; font-size:11px; }
+  .relay-box button { padding:10px 14px; border-radius:10px; cursor:pointer; white-space:nowrap;
+    background:rgba(245,246,248,.08); border:1px solid var(--bord-verre); color:var(--blanc);
+    font-family:'Space Grotesk',sans-serif; font-size:12px; transition:background .2s; }
+  .relay-box button:hover { background:rgba(245,246,248,.16); }
+
+  .legal { margin-top:16px; padding:12px 14px; border-radius:11px;
+    background:rgba(232,163,61,.07); border:1px solid rgba(232,163,61,.22);
+    font-size:11px; color:var(--gris-relais); line-height:1.6; }
+  .legal b { color:var(--ambre); font-weight:500; }
+
+  #sig { position:fixed; z-index:400; bottom:max(14px,env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+    padding:7px 17px; white-space:nowrap; font-family:'IBM Plex Mono',monospace; font-size:9.5px;
+    letter-spacing:.06em; color:var(--gris-relais); }
+
+  @media (max-width:520px) {
+    #panel { width:calc(100vw - 28px); left:14px; padding:16px 17px; }
+    #sig { font-size:8.5px; padding:6px 12px; }
+  }
+  @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none!important; transition:none!important; } }
+  :focus-visible { outline:2px solid var(--rouge-alpha); outline-offset:3px; }
+</style>
+</head>
+<body>
+
+<div id="map" role="application" aria-label="Carte de suivi Alpha Tracker"></div>
+
+<!-- ══ PANNEAU TÉLÉMÉTRIE ══ -->
+<aside id="panel" class="glass" aria-live="polite">
+  <div class="p-head">
+    <div class="brand"><span class="brand-dot"></span><h1>Alpha<em>Tracker</em></h1></div>
+    <div class="state" id="state"><span class="led"></span><span id="state-txt">Connexion</span></div>
+  </div>
+  <div id="live" hidden>
+    <div class="coords">
+      <div><i>LAT</i><span id="v-lat">—</span></div>
+      <div><i>LNG</i><span id="v-lng">—</span></div>
+    </div>
+    <div class="grid">
+      <div class="cell"><div class="k">Précision</div><div class="v" id="v-acc">—</div></div>
+      <div class="cell"><div class="k">Vitesse</div><div class="v" id="v-spd">—</div></div>
+      <div class="cell"><div class="k">Altitude</div><div class="v" id="v-alt">—</div></div>
+      <div class="cell"><div class="k">Reçu</div><div class="v" id="v-age">—</div></div>
+    </div>
+    <div class="dev-row"><span class="id" id="v-dev">—</span><span id="v-cnt">0 pts</span></div>
+  </div>
+  <div id="stub" class="stub">
+    <div class="dial"></div>
+    <p id="stub-txt">Recherche du premier point.</p>
+  </div>
+</aside>
+
+<!-- ══ POIGNÉE DU TIROIR ══ -->
+<button id="dock" type="button" aria-controls="drawer" aria-expanded="false">
+  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M20 21H4"/>
+  </svg>
+  <span class="lbl">Installer</span>
+</button>
+
+<!-- ══ TIROIR ══ -->
+<div id="scrim"></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="d-title">
+  <div class="d-head">
+    <div class="d-title" id="d-title">Installer l'app enfant</div>
+    <button id="drawer-close" type="button" aria-label="Fermer">✕</button>
+  </div>
+  <p class="d-sub">Ouvrez cette page <b>sur le téléphone de l'enfant</b>, puis touchez son système.</p>
+
+  <!-- ANDROID -->
+  <section class="plat" id="card-android">
+    <div class="plat-head">
+      <svg class="plat-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>
+      </svg>
+      <span class="plat-os">Android</span>
+      <span class="plat-tag tag-ok">Direct</span>
+    </div>
+    <p>Télécharge le fichier <b>.apk</b> et l'installe en une touche. Aucun store, aucun compte, gratuit.</p>
+    <a class="dl dl-primary" id="btn-apk" href="#" download>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M20 21H4"/>
+      </svg>
+      Télécharger l'APK
+    </a>
+  </section>
+
+  <!-- iOS -->
+  <section class="plat" id="card-ios">
+    <div class="plat-head">
+      <svg class="plat-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 20.94c1.5 0 2.75 1.06 4 1.06 3 0 6-8 6-12.22A4.91 4.91 0 0 0 17 5c-2.22 0-4 1.44-5 2-1-.56-2.78-2-5-2a4.9 4.9 0 0 0-5 4.78C2 14 5 22 8 22c1.25 0 2.5-1.06 4-1.06Z"/><path d="M10 2c1 .5 2 2 2 5"/>
+      </svg>
+      <span class="plat-os">iPhone / iPad</span>
+      <span class="plat-tag tag-warn">TestFlight</span>
+    </div>
+    <p>Apple interdit l'installation d'une app depuis un site web — aucune exception. Le seul chemin est <b>TestFlight</b> (compte développeur Apple, 99 €/an).</p>
+    <a class="dl dl-ghost" id="btn-ios" href="#" target="_blank" rel="noopener">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+      </svg>
+      Ouvrir TestFlight
+    </a>
+  </section>
+
+  <div class="relay">
+    <div class="k">Lien à ouvrir sur le téléphone enfant</div>
+    <div class="relay-box">
+      <input id="relay-url" type="text" readonly aria-label="Adresse de cette page">
+      <button id="relay-copy" type="button">Copier</button>
+    </div>
+  </div>
+
+  <div class="legal">
+    <b>Avant de confier le téléphone.</b> Accordez la position en « Toujours autoriser » via les Réglages, retirez l'app de l'optimisation batterie, et expliquez le dispositif à l'enfant — la notification permanente reste visible, c'est voulu.
+  </div>
+</aside>
+
+<div id="sig" class="glass">@ By Brice Jct · Alpha OS · Groupe Alpha Nex Strasbourg</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+/* ══════════════════════════════════════════════════════════════
+   ▼▼▼  CONFIGURATION — À MODIFIER SI BESOIN  ▼▼▼
+   ══════════════════════════════════════════════════════════════ */
+
+const SUPABASE_URL = 'https://uvjlrlbymzkogvsfrzdi.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_CIsER_ksjunmYC73dq3VPg_0lQjUvCL';
+
+/* Laisse vide : l'URL de l'APK est déduite automatiquement du dépôt
+   GitHub Pages. Ne remplis que si ton lien de Release diffère. */
+const APK_URL_OVERRIDE = '';
+
+/* Lien TestFlight (le jour où tu prends le compte Apple). Vide = le
+   bouton iOS explique la marche à suivre au lieu d'un lien mort. */
+const TESTFLIGHT_URL = '';
+
+/* ══════════════════════════════════════════════════════════════
+   ▲▲▲  FIN DE LA CONFIGURATION  ▲▲▲
+   ══════════════════════════════════════════════════════════════ */
+
+const TABLE = 'alpha_tracker_points';
+const POLL_MS = 8000, TRAIL = 50;
+const REST = SUPABASE_URL + '/rest/v1/' + TABLE;
+const $ = (id) => document.getElementById(id);
+
+/* ── URL de l'APK : auto-détection depuis GitHub Pages ────────── */
+function resolveApkUrl() {
+  if (APK_URL_OVERRIDE) return APK_URL_OVERRIDE;
+  if (location.hostname.endsWith('github.io')) {
+    const owner = location.hostname.split('.')[0];
+    const repo = location.pathname.split('/').filter(Boolean)[0];
+    if (owner && repo) {
+      return 'https://github.com/' + owner + '/' + repo +
+             '/releases/latest/download/alpha-tracker.apk';
+    }
+  }
+  return 'alpha-tracker.apk';
+}
+
+/* ── CARTE ─────────────────────────────────────────────────────── */
+const map = L.map('map', { zoomControl: true }).setView([48.5734, 7.7521], 13);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, className: 'map-tiles',
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+}).addTo(map);
+
+const pin = L.divIcon({
+  className: '',
+  html: '<div class="alpha-marker" style="width:80px;height:80px">' +
+        '<div class="ring"></div><div class="ring"></div><div class="ring"></div>' +
+        '<div class="core"></div></div>',
+  iconSize: [80, 80], iconAnchor: [40, 40]
+});
+let marker = null, halo = null, path = null, centred = false;
+
+/* ── ÉTATS DU PANNEAU ──────────────────────────────────────────── */
+function setState(kind, txt) {
+  const el = $('state');
+  el.classList.toggle('is-live', kind === 'live');
+  el.classList.toggle('is-warn', kind === 'warn');
+  $('state-txt').textContent = txt;
+}
+function showStub(msg) { $('live').hidden = true; $('stub').style.display = 'block'; $('stub-txt').innerHTML = msg; }
+function showLive() { $('stub').style.display = 'none'; $('live').hidden = false; }
+function ago(iso) {
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return 'il y a ' + s + ' s';
+  if (s < 3600) return 'il y a ' + Math.floor(s / 60) + ' min';
+  if (s < 86400) return 'il y a ' + Math.floor(s / 3600) + ' h';
+  return 'il y a ' + Math.floor(s / 86400) + ' j';
+}
+
+/* ── LECTURE DES POSITIONS ─────────────────────────────────────── */
+async function refresh() {
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
+    setState('warn', 'À configurer');
+    showStub('Renseignez <code>SUPABASE_URL</code> et <code>SUPABASE_KEY</code> en haut de <code>index.html</code>.');
+    return;
+  }
+  try {
+    const url = REST + '?select=device_id,lat,lng,accuracy,speed,altitude,recorded_at&order=recorded_at.desc&limit=' + TRAIL;
+    const res = await fetch(url, { headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY } });
+    if (res.status === 404) {
+      setState('warn', 'Table absente');
+      showStub("La table <code>" + TABLE + "</code> n'existe pas encore.<br>Exécutez <code>schema.sql</code> dans Supabase.");
+      return;
+    }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const rows = await res.json();
+    if (!rows.length) {
+      setState('warn', 'Aucun point');
+      showStub("Aucune position reçue.<br>Lancez le suivi sur le téléphone de l'enfant.");
+      return;
+    }
+
+    const last = rows[0], here = [last.lat, last.lng];
+    if (!marker) {
+      marker = L.marker(here, { icon: pin }).addTo(map);
+      halo = L.circle(here, { radius: last.accuracy || 0, color: '#E0322C', weight: 1, opacity: .45, fillColor: '#E0322C', fillOpacity: .07 }).addTo(map);
+    } else {
+      marker.setLatLng(here); halo.setLatLng(here).setRadius(last.accuracy || 0);
+    }
+    const line = rows.slice().reverse().map(r => [r.lat, r.lng]);
+    if (!path) path = L.polyline(line, { color: '#E0322C', weight: 2.5, opacity: .55, dashArray: '1 7', lineCap: 'round' }).addTo(map);
+    else path.setLatLngs(line);
+    if (!centred) { map.flyTo(here, 16, { duration: 1.4 }); centred = true; }
+
+    $('v-lat').textContent = last.lat.toFixed(6);
+    $('v-lng').textContent = last.lng.toFixed(6);
+    $('v-acc').textContent = last.accuracy != null ? '± ' + Math.round(last.accuracy) + ' m' : '—';
+    $('v-spd').textContent = last.speed != null ? (last.speed * 3.6).toFixed(1) + ' km/h' : '—';
+    $('v-alt').textContent = last.altitude != null ? Math.round(last.altitude) + ' m' : '—';
+    $('v-age').textContent = ago(last.recorded_at);
+    $('v-dev').textContent = last.device_id;
+    $('v-cnt').textContent = rows.length + ' pts';
+    showLive(); setState('live', 'Live');
+  } catch (err) {
+    setState('warn', 'Hors ligne');
+    showStub('Connexion impossible.<br>Nouvelle tentative dans quelques secondes.');
+  }
+}
+refresh();
+setInterval(refresh, POLL_MS);
+
+/* ── TIROIR ────────────────────────────────────────────────────── */
+function openDrawer() {
+  document.body.classList.add('drawer-open');
+  $('dock').setAttribute('aria-expanded', 'true');
+  $('relay-url').value = location.href.split('#')[0];
+  $('drawer-close').focus();
+}
+function closeDrawer() {
+  document.body.classList.remove('drawer-open');
+  $('dock').setAttribute('aria-expanded', 'false');
+  $('dock').focus();
+}
+$('dock').addEventListener('click', openDrawer);
+$('drawer-close').addEventListener('click', closeDrawer);
+$('scrim').addEventListener('click', closeDrawer);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.body.classList.contains('drawer-open')) closeDrawer();
+});
+
+/* ── BOUTON ANDROID ────────────────────────────────────────────── */
+$('btn-apk').href = resolveApkUrl();
+
+/* ── DÉTECTION OS : mise en avant de la bonne carte ────────────── */
+(function detectOS() {
+  const ua = navigator.userAgent;
+  if (/Android/i.test(ua)) $('card-android').classList.add('is-target');
+  if (/iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
+    $('card-ios').classList.add('is-target');
+})();
+
+/* ── BOUTON iOS ────────────────────────────────────────────────── */
+(function wireIOS() {
+  const btn = $('btn-ios');
+  if (TESTFLIGHT_URL) {
+    btn.href = TESTFLIGHT_URL;
+  } else {
+    btn.classList.add('is-off');
+    btn.href = '#';
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      $('card-ios').querySelector('p').innerHTML =
+        "Le lien TestFlight n'est pas encore actif. Renseignez <b>TESTFLIGHT_URL</b> en haut de <code>index.html</code> après avoir créé le compte développeur Apple. En attendant, utilisez un téléphone <b>Android</b> pour l'enfant — installation directe et suivi qui survit à la fermeture.";
+    });
+  }
+})();
+
+/* ── COPIE DU LIEN ─────────────────────────────────────────────── */
+$('relay-copy').addEventListener('click', async () => {
+  const btn = $('relay-copy'), input = $('relay-url');
+  try { await navigator.clipboard.writeText(input.value); }
+  catch { input.select(); document.execCommand('copy'); }
+  const before = btn.textContent; btn.textContent = 'Copié';
+  setTimeout(() => { btn.textContent = before; }, 1600);
+});
+
+/* ── SERVICE WORKER ────────────────────────────────────────────── */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  });
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "appId": "com.alphakorner.tracker",
+  "appName": "Alpha Tracker",
+  "webDir": "www",
+  "server": { "androidScheme": "https" },
+  "android": { "allowMixedContent": false }
+}

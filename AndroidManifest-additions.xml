@@ -1,0 +1,74 @@
+<!--
+  ALPHA-TRACKER — Blocs à fusionner dans
+  android/app/src/main/AndroidManifest.xml
+  @ By Brice Jct · Alpha OS · Groupe Alpha Nex Strasbourg
+-->
+
+<!-- ══════════════════════════════════════════════════════════════
+     1. PERMISSIONS — à placer AVANT <application>
+     ══════════════════════════════════════════════════════════════ -->
+
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<!-- Obligatoire depuis Android 14 (API 34) -->
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+
+<!-- Relance après reboot -->
+<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+<!-- Permet de demander l'exclusion de l'optimisation batterie -->
+<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+<!-- Le GPS est indispensable : l'app ne s'installe pas sans -->
+<uses-feature android:name="android.hardware.location.gps" android:required="true" />
+
+
+<!-- ══════════════════════════════════════════════════════════════
+     2. SERVICE + RECEIVER — à placer À L'INTÉRIEUR de <application>
+     ══════════════════════════════════════════════════════════════ -->
+
+<service
+    android:name=".AlphaTrackerService"
+    android:enabled="true"
+    android:exported="false"
+    android:stopWithTask="false"
+    android:foregroundServiceType="location" />
+
+<receiver
+    android:name=".BootReceiver"
+    android:enabled="true"
+    android:exported="true"
+    android:directBootAware="true">
+    <intent-filter android:priority="1000">
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+        <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+        <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+    </intent-filter>
+</receiver>
+
+
+<!-- ══════════════════════════════════════════════════════════════
+     3. POINTS D'ATTENTION
+     ══════════════════════════════════════════════════════════════
+
+     · android:stopWithTask="false"
+       → C'EST LA LIGNE CLÉ. Sans elle, balayer l'app dans le
+         multitâche tue le service. Avec elle, le service survit.
+
+     · android:foregroundServiceType="location"
+       → Obligatoire Android 14+. Sans ça : crash au démarrage
+         du service (MissingForegroundServiceTypeException).
+
+     · Placer les deux fichiers .java dans :
+       android/app/src/main/java/com/alphakorner/tracker/
+
+     · Si tu changes appId dans capacitor.config.ts, change le
+       "package" en tête des deux .java en conséquence.
+-->
